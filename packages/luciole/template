@@ -1,0 +1,22 @@
+# Template file for 'luciole'
+pkgname=luciole
+version=1.2.0
+revision=1
+build_style=meson
+configure_args="-Dtests=disabled -Dnative_optimizations=false \
+ -Dcpp_args=-Wno-expansion-to-defined"
+hostmakedepends="pkg-config git"
+makedepends="wayland-devel wayland-protocols libglvnd-devel MesaLib-devel \
+ glib-devel libcurl-devel libxml2-devel freetype-devel fontconfig-devel \
+ cairo-devel pango-devel harfbuzz-devel libxkbcommon-devel gdk-pixbuf-devel \
+ librsvg-devel libpng-devel libarchive-devel liblzma-devel acl-devel \
+ tomlplusplus-devel json-c++ stb"
+depends="shared-mime-info"
+short_desc="A smooth, native Wayland file manager. Fast previews, tabs, split view and Miller columns."
+maintainer="local <groknut.dev@gmail.com>"
+license="MIT"
+homepage="https://github.com/noctalia-dev/luciole"
+
+do_fetch() {
+	git clone --depth 1 https://github.com/noctalia-dev/luciole.git ${wrksrc}
+}
