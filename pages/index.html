@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voidova</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="wrap">
+    <h1>voidova</h1>
+    <table>
+      <thead>
+        <tr>
+          <th>Package</th>
+          <th>Version</th>
+          <th>Description</th>
+          <th>Links</th>
+          <th>Install</th>
+        </tr>
+      </thead>
+      <tbody>
+<!--PACKAGE_ROWS-->
+      </tbody>
+    </table>
+    <div class="meta">
+      <p>Packages are signed and can be installed via <code>xbps-install</code>. Connect this repository:</p>
+      <pre><code>echo 'repository=__PAGES_URL__/' | sudo tee /etc/xbps.d/40-voidova.conf
+sudo xbps-install -S</code></pre>
+    </div>
+  </div>
+  <script>
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('.copy-cmd');
+      if (!btn) return;
+      const cmd = btn.dataset.cmd;
+      if (!navigator.clipboard) return;
+      navigator.clipboard.writeText(cmd).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = 'copied ✓';
+        btn.classList.add('copied');
+        setTimeout(() => {
+          btn.textContent = orig;
+          btn.classList.remove('copied');
+        }, 1200);
+      }).catch(() => {});
+    });
+  </script>
+</body>
+</html>
