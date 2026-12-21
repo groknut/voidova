@@ -1,0 +1,177 @@
+name: Build & Publish XBPS Repository
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'packages/**'
+      - 'pages/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/void-linux/void-glibc-full:latest
+      options: --privileged
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare container
+        run: |
+          xbps-install -Syu xbps
+          xbps-install -yu
+          xbps-install -y sudo bash curl git xtools gcc meson ninja pkg-config openssl
+          useradd -G xbuilder -M builder -s $(which bash) || true
+
+      - name: Clone void-packages
+        run: |
+          git clone --depth 1 https://github.com/void-linux/void-packages.git void-packages
+
+      - name: Copy custom templates
+        run: |
+          for pkg in packages/*/; do
+            pkg_name=$(basename "$pkg")
+            mkdir -p "void-packages/srcpkgs/${pkg_name}"
+            cp -r "${pkg}"* "void-packages/srcpkgs/${pkg_name}/"
+          done
+
+      - name: Bootstrap with uchroot, then switch to ethereal as root
+        run: |
+          cd void-packages
+          chown -R builder:builder .
+
+          sudo -Eu builder env XBPS_CHROOT_CMD=uchroot ./xbps-src binary-bootstrap
+
+          rm -rf masterdir
+          ln -s / masterdir
+
+          sed -i 's/if \[ "$(id -u)" -eq 0 \]/if false/' xbps-src
+
+          export XBPS_CHROOT_CMD=ethereal
+          export XBPS_ALLOW_CHROOT_BREAKOUT=yes
+
+          for pkg in ../packages/*/; do
+            pkg_name=$(basename "$pkg")
+            echo "=== Building ${pkg_name} ==="
+            ./xbps-src pkg -Q "${pkg_name}"
+          done
+
+      - name: Collect .xbps files
+        run: |
+          mkdir -p repository
+          cp void-packages/hostdir/binpkgs/*.xbps repository/
+          touch repository/.nojekyll
+
+      - name: Copy pages assets
+        run: |
+          cp pages/style.css repository/style.css
+
+      - name: Generate index.html from template
+        run: |
+          REPO_DIR="repository"
+          REPO_URL="${{ github.server_url }}/${{ github.repository }}"
+          PAGES_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+          ROWS_FILE="$(mktemp)"
+
+          for pkg_dir in packages/*/; do
+            [ -d "$pkg_dir" ] || continue
+            pkg_name=$(basename "$pkg_dir")
+            template="$pkg_dir/template"
+            [ -f "$template" ] || continue
+
+            pkgname=$(grep -E '^pkgname=' "$template" | head -n1 | cut -d= -f2- | tr -d '"' || true)
+            version=$(grep -E '^version=' "$template" | head -n1 | cut -d= -f2- | tr -d '"' || true)
+            revision=$(grep -E '^revision=' "$template" | head -n1 | cut -d= -f2- | tr -d '"' || true)
+            short_desc=$(grep -E '^short_desc=' "$template" | head -n1 | sed -E 's/^short_desc="?([^"]*)"?.*/\1/' || true)
+            homepage=$(grep -E '^homepage=' "$template" | head -n1 | cut -d= -f2- | tr -d '"' || true)
+
+            [ -z "$pkgname" ] && pkgname="$pkg_name"
+            [ -z "$version" ] && version="?"
+            [ -z "$revision" ] && revision="1"
+            [ -z "$short_desc" ] && short_desc="—"
+
+            github_url="${REPO_URL}/tree/main/packages/${pkg_name}"
+
+            links="<a href=\"${github_url}\">GitHub</a>"
+            if [ -n "$homepage" ]; then
+              links="${links}<span class=\"sep\">·</span><a href=\"${homepage}\">Homepage</a>"
+            fi
+
+            install_cmd="sudo xbps-install -S ${pkgname}"
+
+            short_desc_escaped=$(printf '%s' "$short_desc" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+
+            cat >> "$ROWS_FILE" <<HTML
+                  <tr>
+                    <td class="pkg" data-label="Package"><code>${pkgname}</code></td>
+                    <td class="version" data-label="Version">${version}_${revision}</td>
+                    <td class="desc" data-label="Description">${short_desc_escaped}</td>
+                    <td class="links" data-label="Links">${links}</td>
+                    <td class="install" data-label="Install"><button class="copy-cmd" data-cmd="${install_cmd}">${install_cmd}</button></td>
+                  </tr>
+          HTML
+          done
+
+          sed -e '/<!--PACKAGE_ROWS-->/r '"$ROWS_FILE" -e '/<!--PACKAGE_ROWS-->/d' pages/index.html > repository/index.html
+          sed -i "s|__PAGES_URL__|${PAGES_URL}|g" repository/index.html
+
+          rm -f "$ROWS_FILE"
+
+      - name: Validate signing key
+        env:
+          XBPS_PRIVATE_KEY: ${{ secrets.XBPS_PRIVATE_KEY }}
+        run: |
+          if [ -z "${XBPS_PRIVATE_KEY}" ]; then
+            echo "ERROR: secret XBPS_PRIVATE_KEY is empty or not set."
+            exit 1
+          fi
+
+          printf '%s\n' "${XBPS_PRIVATE_KEY}" > private.pem
+          head -n 1 private.pem
+
+          if ! openssl rsa -in private.pem -noout -check 2>/dev/null; then
+            echo "ERROR: private key is not a valid unencrypted RSA key."
+            exit 1
+          fi
+          echo "Signing key OK."
+
+      - name: Sign repository
+        run: |
+          xbps-rindex -a repository/*.xbps
+          xbps-rindex --sign \
+            --signedby "${{ github.repository_owner }} <${{ github.event.pusher.email || 'noreply@github.com' }}>" \
+            --privkey private.pem \
+            repository
+          for pkg in repository/*.xbps; do
+            xbps-rindex --privkey private.pem --sign-pkg "${pkg}"
+          done
+          rm -f private.pem
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: repository
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
