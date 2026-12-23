@@ -27,7 +27,7 @@ jobs:
         run: |
           xbps-install -Syu xbps
           xbps-install -yu
-          xbps-install -y sudo bash curl git xtools gcc meson ninja pkg-config openssl
+          xbps-install -y sudo bash curl git xtools gcc meson ninja pkg-config openssl xz bsdtar
           useradd -G xbuilder -M builder -s $(which bash) || true
 
       - name: Clone void-packages
@@ -77,7 +77,7 @@ jobs:
         run: |
           REPO_DIR="repository"
           REPO_URL="${{ github.server_url }}/${{ github.repository }}"
-          PAGES_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+          PAGES_URL="${{ github.server_url }}/${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
           ROWS_FILE="$(mktemp)"
 
           for pkg_dir in packages/*/; do
@@ -116,7 +116,7 @@ jobs:
                     <td class="links" data-label="Links">${links}</td>
                     <td class="install" data-label="Install"><button class="copy-cmd" data-cmd="${install_cmd}">${install_cmd}</button></td>
                   </tr>
-          HTML
+HTML
           done
 
           sed -e '/<!--PACKAGE_ROWS-->/r '"$ROWS_FILE" -e '/<!--PACKAGE_ROWS-->/d' pages/index.html > repository/index.html
